@@ -102,6 +102,24 @@ export default function NotificationBell({
     else if (fallbackPath) router.push(fallbackPath)
   }
 
+  /**
+   * Clears the count in one go. Every unread notification of this user is
+   * marked, not only the 20 the list shows, or the number would come back.
+   * The bubble goes at once; if saving fails it comes back.
+   */
+  async function markAllRead() {
+    const before = notifications
+    setNotifications(prev => prev.map(n => ({ ...n, read: true })))
+    const supabase = createClient()
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) return
+    const { error } = await supabase.from('notifications').update({ read: true }).eq('user_id', user.id).eq('read', false)
+    if (error) {
+      console.error('mark all read failed:', error.message)
+      setNotifications(before)
+    }
+  }
+
   const unreadCount = notifications.filter(n => !n.read).length
 
   return (
@@ -123,8 +141,13 @@ export default function NotificationBell({
 
       {open && (
         <div className="absolute right-0 top-full mt-2 w-80 bg-white rounded-xl shadow-lg border border-gray-200 z-50 overflow-hidden">
-          <div className="px-4 py-2.5 border-b border-gray-100">
+          <div className="px-4 py-2.5 border-b border-gray-100 flex items-center justify-between">
             <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Notifications</p>
+            {unreadCount > 0 && (
+              <button type="button" onClick={markAllRead} className="text-xs font-medium text-indigo-600 hover:text-indigo-800">
+                Mark all read
+              </button>
+            )}
           </div>
           {notifications.length === 0 ? (
             <div className="px-4 py-8 text-center">
