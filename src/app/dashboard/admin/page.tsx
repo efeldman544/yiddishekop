@@ -15,6 +15,7 @@ import ErrorNote from '@/components/ErrorNote'
 import { useQueryParams } from '@/lib/useQueryParams'
 import { LAST_OPENED_KEY, candidateHref, saveSequence } from '@/lib/candidateSequence'
 import { CandidateListSkeleton, CandidateRowsSkeleton } from '@/components/PageSkeleton'
+import { phoneOrFilter, phonePattern } from '@/lib/phoneSearch'
 
 type Candidate = {
   id: string
@@ -425,9 +426,13 @@ function AdminDashboard() {
         .order('full_name', { ascending: true })
         .order('id', { ascending: true })
 
-    if (term) {
+    // A phone or WhatsApp number is matched on its digits, whatever its format.
+    const phone = phonePattern(q)
+    if (phone) {
+      query = query.or(phoneOrFilter(phone))
+    } else if (term) {
       query = query.or(
-        `full_name.ilike.%${term}%,location.ilike.%${term}%,current_job_title.ilike.%${term}%`
+        `full_name.ilike.%${term}%,email.ilike.%${term}%,location.ilike.%${term}%,current_job_title.ilike.%${term}%`
       )
     }
     if (industries.length > 0) query = query.overlaps('fields_worked_in', industriesWithLegacyAliases(industries, legacyIndustryAliases))
@@ -680,7 +685,7 @@ function AdminDashboard() {
           <Input
             value={search}
             onChange={e => setSearch(e.target.value)}
-            placeholder="Search by name, location, job title…"
+            placeholder="Search by name, phone, email, location, job title…"
             className="pl-9"
           />
         </div>

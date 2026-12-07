@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
+import { phoneOrFilter, phonePattern } from '@/lib/phoneSearch'
 
 // Ctrl+K (⌘K on a Mac), or the search box in the header, from any admin page:
 // type part of a name, email, company or job title and jump straight to it,
@@ -18,9 +19,11 @@ async function search(term: string): Promise<Result[]> {
   if (t.length < 2) return []
   const like = `%${t}%`
   const db = createClient()
+  // A phone or WhatsApp number is matched on its digits, whatever its format.
+  const phone = phonePattern(term)
   const [profiles, videos, employers, jobs] = await Promise.all([
     db.from('candidate_profiles').select('id, full_name, email, current_job_title, location')
-      .or(`full_name.ilike.${like},email.ilike.${like},phone.ilike.${like}`).limit(PER_KIND),
+      .or(phone ? phoneOrFilter(phone) : `full_name.ilike.${like},email.ilike.${like}`).limit(PER_KIND),
     db.from('video_candidates').select('id, name, current_job_title, location')
       .ilike('name', like).limit(PER_KIND),
     db.from('profiles').select('id, full_name, email').eq('role', 'employer')
@@ -118,7 +121,7 @@ export default function QuickSearch() {
             <div className="flex items-center gap-3 border-b border-gray-100 px-4">
               <svg className="w-4 h-4 text-gray-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
               <input autoFocus value={term} onChange={e => setTerm(e.target.value)} onKeyDown={onInputKey}
-                placeholder="Find a candidate, employer or job…"
+                placeholder="Find a candidate (name, email or phone), employer or job…"
                 className="h-12 flex-1 bg-transparent text-[15px] outline-none placeholder:text-gray-400" />
               <kbd className="text-[10px] text-gray-400">Esc</kbd>
             </div>
