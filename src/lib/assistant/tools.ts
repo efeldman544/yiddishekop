@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { IMAGE_MODEL, getAnthropic } from '@/lib/ai/models'
 import { loadResume } from '@/lib/resumeContent'
 import { resumesUrl, serviceClient, stagedPath } from '@/lib/assistant/storage'
+import { phonePattern } from '@/lib/phoneSearch'
 
 // SERVER ONLY.
 //
@@ -24,8 +25,10 @@ export const TOOLS: Tool[] = [
   {
     name: 'search_candidates',
     description:
-      'Find candidates. Searches names, job titles, locations and roles, and — with a keyword — the full text of résumés, '
-      + 'candidate summaries and interview transcripts. Use a single distinctive keyword or short phrase per search '
+      'Find candidates. Searches names, email addresses, job titles, locations and roles, and — with a keyword — the full text of résumés, '
+      + 'candidate summaries and interview transcripts. A phone or WhatsApp number (in any format, with or without the country code) '
+      + 'is matched by its digits against candidates\' phone and WhatsApp numbers and their résumés. '
+      + 'Use a single distinctive keyword or short phrase per search '
       + '(e.g. "QuickBooks", "Hebrew", "medical billing"); run several searches for several terms. '
       + 'Filters narrow the list. Returns up to `limit` candidates with their id, kind and where the keyword was found.',
     strict: true,
@@ -210,24 +213,32 @@ async function searchCandidates(db: SupabaseClient, input: Record<string, unknow
     for (const p of (profiles?.data ?? []) as ProfileRow[]) add(asProfile(p), 'filters')
     for (const v of (videos?.data ?? []) as VideoRow[]) add(asVideo(v), 'filters')
   } else {
-    const pattern = like(keyword)
-    const fields = ['full_name', 'current_job_title', 'location', 'roles_seeking', 'tools_software', 'languages']
+    // A phone number is matched on its digits, whatever its format (see phoneSearch).
+    const phone = phonePattern(keyword)
+    const isPhone = phone !== null
+    const [op, pattern] = phone ? ['imatch', phone] as const : ['ilike', like(keyword)] as const
+    const fields: [column: string, label: string][] = isPhone
+      ? [['phone', 'phone'], ['whatsapp', 'WhatsApp']]
+      : [['full_name', 'name'], ['email', 'email'], ['current_job_title', 'current job title'], ['location', 'location'],
+         ['roles_seeking', 'roles sought'], ['tools_software', 'tools'], ['languages', 'languages']]
     // Each place a keyword can appear is its own query, so a hit can say where
     // it was found — and no user text ever goes into a combined filter string.
     const [byField, cards, transcripts, videoByField] = await Promise.all([
-      wantProfiles ? Promise.all(fields.map(f => profileQuery().ilike(f, pattern).limit(MAX_RESULTS))) : [],
+      wantProfiles ? Promise.all(fields.map(([column]) => profileQuery().filter(column, op, pattern).limit(MAX_RESULTS))) : [],
       Promise.all([
-        db.from('candidate_cards').select('candidate_id, source').ilike('resume_text', pattern).limit(200),
-        db.from('candidate_cards').select('candidate_id, source').ilike('card_text', pattern).limit(200),
+        db.from('candidate_cards').select('candidate_id, source').filter('resume_text', op, pattern).limit(200),
+        db.from('candidate_cards').select('candidate_id, source').filter('card_text', op, pattern).limit(200),
       ]),
-      Promise.all([
+      // Nobody reads out a phone number in an interview, and video-only
+      // candidates have no phone on file, so a number skips both.
+      isPhone ? [null, null] : Promise.all([
         wantProfiles ? db.from('videos').select('candidate_id').ilike('transcript', pattern).not('candidate_id', 'is', null).limit(200) : null,
         wantVideos ? db.from('video_candidates').select('id').ilike('transcript', pattern).limit(200) : null,
       ]),
-      wantVideos ? Promise.all(['name', 'current_job_title', 'location'].map(f =>
+      wantVideos && !isPhone ? Promise.all(['name', 'current_job_title', 'location'].map(f =>
         db.from('video_candidates').select('id, name, current_job_title, location, fields_worked_in').ilike(f, pattern).limit(MAX_RESULTS))) : [],
     ])
-    byField.forEach((res, i) => { for (const p of (res.data ?? []) as ProfileRow[]) add(asProfile(p), fields[i].replace(/_/g, ' ')) })
+    byField.forEach((res, i) => { for (const p of (res.data ?? []) as ProfileRow[]) add(asProfile(p), fields[i][1]) })
     for (const res of videoByField) for (const v of (res.data ?? []) as VideoRow[]) add(asVideo(v), 'profile')
 
     // Hits in résumés, summaries and transcripts are ids only; look the people up.
